@@ -80,12 +80,19 @@ uses
 type
   TStringArray = array of string;   // secret-tool env override list
 
+const
+  { Cap for the secret-tool retry on the systemd user bus. With no usable
+    secret service there, D-Bus activation can block for minutes. }
+  USER_BUS_TIMEOUT_MS = 10000;
+
 { Run a process, optionally feeding AInput to stdin, capturing stdout. When
   AEnvOverride is non-empty (each 'NAME=VALUE'), the child gets the current
   environment with those names overridden/added; otherwise it inherits ours.
-  Returns exit code; AOut receives stdout. }
+  Returns exit code; AOut receives stdout. A child still running after
+  ATimeoutMs (0 = no limit) is killed and reported as 124. }
 function RunCaptureEnv(const AExe: string; const AArgs: array of string;
-  const AInput: string; out AOut: string; const AEnvOverride: array of string): Integer;
+  const AInput: string; out AOut: string; const AEnvOverride: array of string;
+  ATimeoutMs: Integer = 0): Integer;
 var
   proc: TProcess;
   outStream: TStringStream;
@@ -94,6 +101,7 @@ var
   i, j: Integer;
   envName, cur, curName: string;
   taken: array of Boolean;
+  started: QWord;
 begin
   Result := -1;
   AOut := '';
@@ -141,6 +149,7 @@ begin
     if AInput <> '' then
       proc.Input.Write(AInput[1], Length(AInput));
     proc.CloseInput;
+    started := GetTickCount64;
     repeat
       n := proc.Output.NumBytesAvailable;
       if n > 0 then
@@ -151,6 +160,14 @@ begin
       end
       else if not proc.Running then
         Break
+      else if (ATimeoutMs > 0) and (GetTickCount64 - started >= QWord(ATimeoutMs)) then
+      begin
+        proc.Terminate(124);
+        if Assigned(Log) then
+          Log.Warn('cred', Format('%s timed out after %d s',
+            [AExe, ATimeoutMs div 1000]));
+        Exit(124);
+      end
       else
         Sleep(5);
     until False;
@@ -210,7 +227,8 @@ begin
   if Result = 0 then Exit;
   env := UserSecretBusEnv;
   if Length(env) > 0 then
-    Result := RunCaptureEnv('secret-tool', AArgs, AInput, AOut, env);
+    Result := RunCaptureEnv('secret-tool', AArgs, AInput, AOut, env,
+      USER_BUS_TIMEOUT_MS);
 end;
 {$ENDIF}
 

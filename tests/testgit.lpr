@@ -86,6 +86,23 @@ begin
     Check(not git.HasUncommittedChanges, 'clean tree after commit');
     Check(git.CountCommits = 1, 'commit count = 1');
     Check(git.CurrentBranch = 'main', 'branch is main');
+
+    // the signed-in token must win over any credential helper in the user's git
+    // config: a stale or hung helper used to break every sync
+    git.Git(['config', 'credential.helper',
+      '!f() { echo username=u; echo password=from-helper; }; f']);
+    git.Git(['config', 'credential.https://example.invalid.helper',
+      '!f() { echo username=u; echo password=from-url-helper; }; f']);
+    git.Git(['config', 'alias.askcred',
+      '!printf "protocol=https\nhost=example.invalid\nusername=u\n\n" | ' +
+      'git credential fill']);
+    r := git.Git(['askcred']);
+    Check(Pos('password=from-', r.StdOut) > 0, 'no token: git helpers still apply');
+    git.AuthToken := 'gotbox-token';
+    r := git.Git(['askcred']);
+    Check(Pos('password=gotbox-token', r.StdOut) > 0,
+      'token set: GotBox token beats configured helpers');
+    Check(git.CurrentBranch = 'main', 'token set: ordinary git ops still work');
   finally
     git.Free;
   end;

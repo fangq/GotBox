@@ -100,7 +100,8 @@ type
 
     { GitHub user + PAT for non-interactive HTTPS auth. When AuthToken is set,
       git calls are run with a GIT_ASKPASS helper that returns the token from an
-      environment variable -- the secret is never written into a file. The user
+      environment variable -- the secret is never written into a file. The
+      user's own git credential helpers are bypassed for those calls. The user
       is taken from the remote URL (https://user@github.com/...). }
     property AuthUser: string read FAuthUser write FAuthUser;
     property AuthToken: string read FAuthToken write FAuthToken;
@@ -367,6 +368,14 @@ begin
   try
     proc.Executable := FGitExe;
     cmdline := 'git';
+    // git asks its credential helpers BEFORE GIT_ASKPASS, so an inherited one
+    // (gh, a desktop keyring...) would override the signed-in token, or hang the
+    // op. An empty value clears the whole list, URL-scoped helpers included.
+    if FAuthToken <> '' then
+    begin
+      proc.Parameters.Add('-c');
+      proc.Parameters.Add('credential.helper=');
+    end;
     for i := 0 to High(AArgs) do
     begin
       proc.Parameters.Add(AArgs[i]);
